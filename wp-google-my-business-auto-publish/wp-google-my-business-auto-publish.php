@@ -4,7 +4,7 @@
 *		Plugin Name: Auto Publish for Google My Business
 *		Plugin URI: https://www.northernbeacheswebsites.com.au
 *		Description: Publish your latest posts to Google My Business automatically. 
-*		Version: 3.15
+*		Version: 3.16
 *		Author: Martin Gibson
 *		Text Domain: auto-publish-for-google-my-business  
 *		Support: https://www.northernbeacheswebsites.com.au/contact
@@ -256,13 +256,19 @@ function wp_google_my_business_auto_publish_tab_content($tabName) {
                         
                         <?php
                         //loop through manage posts
-                        $enabledLocations = $options['wp_google_my_business_auto_publish_location_selection'];
-                        $enabledLocationsAsArray = explode(",",$enabledLocations);                                                                        
+                        $enabledLocations = ( is_array( $options ) && isset( $options['wp_google_my_business_auto_publish_location_selection'] ) ) ? $options['wp_google_my_business_auto_publish_location_selection'] : '';
+                        //explode on an empty string returns array(''), so strip out empty values
+                        $enabledLocationsAsArray = array_filter( array_map( 'trim', explode( ",", $enabledLocations ) ) );
                         $locationData = wp_google_my_business_auto_publish_get_specific_location();
-                        
+
                         foreach($enabledLocationsAsArray as $location){
-                        
-                        ?>                                                
+
+                            //skip locations that no longer exist on the google account
+                            if ( ! isset( $locationData[$location] ) ) {
+                                continue;
+                            }
+
+                        ?>                                              
  
                             <h3><?php echo esc_html($locationData[$location]); ?></h3>
 
@@ -1847,22 +1853,26 @@ function wp_google_my_business_auto_publish_get_specific_location() {
     $getLocations = wp_google_my_business_auto_publish_get_locations();
 
     $pluginSettings = get_option('wp_google_my_business_auto_publish_settings');
-    $accountName = $pluginSettings['wp_google_my_business_auto_publish_account_selection'];
+    $accountName = ( is_array( $pluginSettings ) && isset( $pluginSettings['wp_google_my_business_auto_publish_account_selection'] ) ) ? $pluginSettings['wp_google_my_business_auto_publish_account_selection'] : '';
 
-    if($getLocations !== 'ERROR'){
-        //turn locations data into retrievable data via an associative array
-        $locationData = array();
+    //turn locations data into retrievable data via an associative array
+    $locationData = array();
+
+    if ( is_array( $getLocations ) ) {
         foreach($getLocations as $getLocation){
+
+            if ( ! isset( $getLocation['name'] ) ) {
+                continue;
+            }
 
             $full_location_id = $accountName.'/'.$getLocation['name'];
 
-            $locationData[$full_location_id] = $getLocation['title'];    
+            $locationData[$full_location_id] = isset( $getLocation['title'] ) ? $getLocation['title'] : $getLocation['name'];
         }
-        
-        return $locationData;
-
     }
- 
+
+    return $locationData;
+
 }
 /**
 * 
@@ -2269,18 +2279,38 @@ function wp_google_my_business_auto_publish_render_location_list_items($selected
     
     //get options and variables
     $options = get_option( 'wp_google_my_business_auto_publish_settings' );
-    $enabledLocations = $options['wp_google_my_business_auto_publish_location_selection'];
-    $enabledLocationsAsArray = explode(",",$enabledLocations);
+    $enabledLocations = ( is_array( $options ) && isset( $options['wp_google_my_business_auto_publish_location_selection'] ) ) ? $options['wp_google_my_business_auto_publish_location_selection'] : '';
+    //explode on an empty string returns array(''), so strip out empty values
+    $enabledLocationsAsArray = array_filter( array_map( 'trim', explode( ",", $enabledLocations ) ) );
+
+    if ( empty( $enabledLocationsAsArray ) ) {
+        return $html;
+    }
+
+    if ( ! is_array( $selectedItems ) ) {
+        $selectedItems = array();
+    }
+
     $getLocationImages = wp_google_my_business_auto_publish_get_location_images();
 
     // print_r($getLocationImages);
-    
+
     //turn locations data into retrievable data via an associative array
     $locationData = wp_google_my_business_auto_publish_get_specific_location();
-    
+
+    if ( ! is_array( $locationData ) ) {
+        $locationData = array();
+    }
+
     foreach($enabledLocationsAsArray as $location){
-        
+
         $locationId = $location;
+
+        //skip locations that no longer exist on the google account
+        if ( ! isset( $locationData[$locationId] ) ) {
+            continue;
+        }
+
         $locationName = $locationData[$locationId];
         
 

@@ -5,7 +5,7 @@
 * Requires at least: 4.0
 * Requires PHP: 5.2.4
 * Tested up to: 7.1
-* Stable tag: 3.15
+* Stable tag: 3.16
 * License: GPLv2 or later
 * License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,6 +80,9 @@ Frequently asked questions can be found under the help tab on the plugin setting
 
 
 == Changelog ==
+
+= 3.16 =
+* Minor bug fix on edit page
 
 = 3.15 =
 * Fixed accounts not showing after connecting to Google (redirect URI mismatch during token exchange)
@@ -245,6 +248,9 @@ Frequently asked questions can be found under the help tab on the plugin setting
 
 
 == Upgrade Notice ==
+
+= 3.16 =
+* Minor bug fix on edit page
 
 = 3.15 =
 * Fixes accounts not showing after authentication plus security improvements. Please reconnect your Google account after updating.
