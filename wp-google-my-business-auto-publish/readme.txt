@@ -5,7 +5,7 @@
 * Requires at least: 4.0
 * Requires PHP: 5.2.4
 * Tested up to: 7.1
-* Stable tag: 3.16
+* Stable tag: 3.17
 * License: GPLv2 or later
 * License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,6 +80,10 @@ Frequently asked questions can be found under the help tab on the plugin setting
 
 
 == Changelog ==
+
+= 3.17 =
+* Fixed long posts containing multibyte characters (e.g. accented letters or emoji) failing to share, the 1500 character limit no longer splits a UTF-8 character
+* Requests to Google now stop with an error message if the post data can't be encoded
 
 = 3.16 =
 * Minor bug fix on edit page
@@ -248,6 +252,9 @@ Frequently asked questions can be found under the help tab on the plugin setting
 
 
 == Upgrade Notice ==
+
+= 3.17 =
+* Fixes sharing of long posts containing multibyte characters
 
 = 3.16 =
 * Minor bug fix on edit page

@@ -4,7 +4,7 @@
 *		Plugin Name: Auto Publish for Google My Business
 *		Plugin URI: https://www.northernbeacheswebsites.com.au
 *		Description: Publish your latest posts to Google My Business automatically. 
-*		Version: 3.16
+*		Version: 3.17
 *		Author: Martin Gibson
 *		Text Domain: auto-publish-for-google-my-business  
 *		Support: https://www.northernbeacheswebsites.com.au/contact
@@ -18,6 +18,22 @@ if ( ! defined( "ABSPATH" ) ) {
 define( "WP_GOOGLE_MY_BUSINESS_AUTO_PUBLISH_CLIENT_ID", "979275334189-mqphf6kpvpji9km7i6pm0sq5ddvfoa60.apps.googleusercontent.com" );
 define( "WP_GOOGLE_MY_BUSINESS_AUTO_PUBLISH_CLIENT_SECRET", "hENqfr4whG7qs5QxSSzOa9_s" );
 define( "WP_GOOGLE_MY_BUSINESS_AUTO_PUBLISH_REDIRECT_URI", "https://plugins.northernbeacheswebsites.com.au/redirectgoogle/" );
+
+/**
+* Truncate a string to a number of characters (not bytes) so multibyte UTF-8 characters are never split
+*/
+function wp_google_my_business_auto_publish_truncate( $string, $length ) {
+    //mb_substr is polyfilled by WordPress core when the mbstring extension isn't available
+    return mb_substr( (string) $string, 0, $length, 'UTF-8' );
+}
+
+/**
+* JSON encode a request body, returns false if encoding fails
+* wp_json_encode also repairs invalid UTF-8, it was added in WordPress 4.1 so fall back to json_encode
+*/
+function wp_google_my_business_auto_publish_json_encode( $data ) {
+    return function_exists( 'wp_json_encode' ) ? wp_json_encode( $data ) : json_encode( $data );
+}
 
 /**
 * 
@@ -1107,8 +1123,8 @@ function wp_google_my_business_auto_publish_send_to_google_common($postID){
     foreach($variables as $key => $value){
         $googleComment = str_replace('['.strtoupper($key).']', $value, $googleComment); 
     }
-    //limit the comment to 1500 characters total
-    $googleComment = substr($googleComment, 0, 1499);    
+    //limit the comment to 1500 characters total without splitting a multibyte UTF-8 character
+    $googleComment = wp_google_my_business_auto_publish_truncate($googleComment, 1499);
 
 
     //have fallback option for custom button
@@ -1212,8 +1228,12 @@ function wp_google_my_business_auto_publish_send_to_google_common($postID){
  
     }
         
-    //encode the array 
-    $json = json_encode($json);
+    //encode the array and stop before the HTTP request if the payload can't be encoded
+    $json = wp_google_my_business_auto_publish_json_encode($json);
+
+    if ( false === $json ) {
+        return 'Invalid UTF-8 data in the Google Business Profile message.';
+    }
     
     //get locations we need to share to
     if(metadata_exists('post', $postID, '_location_selection_google')){
@@ -1610,8 +1630,14 @@ function wp_google_my_business_auto_publish_post_now_to_google() {
         }
             
 
-        //encode the array 
-        $json = json_encode($json);
+        //encode the array and stop before the HTTP request if the payload can't be encoded
+        $json = wp_google_my_business_auto_publish_json_encode($json);
+
+        if ( false === $json ) {
+            //the post now javascript only understands 'ERROR' as a failure response
+            echo 'ERROR';
+            wp_die();
+        }
         
         $responseMessage = '';
         
@@ -2236,8 +2262,13 @@ function wp_google_my_business_auto_publish_update_google_post() {
         }
             
 
-        //encode the array 
-        $json = json_encode($json);
+        //encode the array and stop before the HTTP request if the payload can't be encoded
+        $json = wp_google_my_business_auto_publish_json_encode($json);
+
+        if ( false === $json ) {
+            echo 'ERROR';
+            wp_die();
+        }
         
         //echo $json;
 
