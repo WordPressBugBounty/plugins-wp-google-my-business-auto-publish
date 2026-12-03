@@ -138,12 +138,18 @@ jQuery(document).ready(function ($) {
 
                 $('.google-share-sending-message').remove();
                 
+                $('.google-share-error-message').remove();
+
                 if(response == "success"){
                     thisLink.after('<p style="color: green; font-weight: bold;" class="google-share-success-message">Successfully Shared!</p>');
+                    //the previous failure no longer applies
+                    thisLink.siblings('.google-share-error').remove();
                 } else if(response == "no profile"){
-                    thisLink.after('<p style="color: red; font-weight: bold;" class="google-share-success-message">We tried to send the post but no location is selected for this post.</p>');
+                    thisLink.after('<p style="color: red; font-weight: bold;" class="google-share-error-message">We tried to send the post but no location is selected for this post.</p>');
                 } else {
-                    thisLink.after('<p style="color: orange; font-weight: bold;" class="google-share-success-message">There was an error: '+response+'</p>');
+                    //google error messages are inserted as text, never html, and stay visible so the details can be read
+                    var errorText = (typeof response === 'string' && response !== '' && response !== '0') ? response : 'Unknown error, please make sure you are currently authenticated.';
+                    $('<p style="color: #d63638; font-weight: bold;" class="google-share-error-message"></p>').text('There was an error: ' + errorText).insertAfter(thisLink);
                 }
 
                 setTimeout(function() {
@@ -151,6 +157,10 @@ jQuery(document).ready(function ($) {
                     }, 4000);
 
 
+            }).fail(function(){
+                $('.google-share-sending-message').remove();
+                $('.google-share-error-message').remove();
+                $('<p style="color: #d63638; font-weight: bold;" class="google-share-error-message"></p>').text('There was an error: the request to WordPress failed, please try again.').insertAfter(thisLink);
             }); //end response   
             
 

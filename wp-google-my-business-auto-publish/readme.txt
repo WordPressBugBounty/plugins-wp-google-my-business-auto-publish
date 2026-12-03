@@ -5,7 +5,7 @@
 * Requires at least: 4.0
 * Requires PHP: 5.2.4
 * Tested up to: 7.1
-* Stable tag: 3.17
+* Stable tag: 3.18
 * License: GPLv2 or later
 * License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,6 +80,16 @@ Frequently asked questions can be found under the help tab on the plugin setting
 
 
 == Changelog ==
+
+= 3.18 =
+* Detailed Google API error messages across the plugin (automatic publishing, Share Now, Post Now, editing and deleting posts), including the field Google rejected and why
+* Errors from automatic publishing are now saved and shown on the post edit screen and posts list instead of failing silently
+* When posting to multiple locations, every failed location is now reported, not just the last one
+* Account, location, review and post list screens now explain why data couldn't be loaded instead of showing an empty list
+* Clear "please reconnect" messages when the Google connection has expired or been revoked
+* Deleting a post on Google no longer removes it from the list if Google rejected the delete
+* Google API errors are written to the PHP error log for troubleshooting
+* Fixed a PHP warning when editing a Google post with an image that doesn't meet Google's size requirements
 
 = 3.17 =
 * Fixed long posts containing multibyte characters (e.g. accented letters or emoji) failing to share, the 1500 character limit no longer splits a UTF-8 character
@@ -252,6 +262,9 @@ Frequently asked questions can be found under the help tab on the plugin setting
 
 
 == Upgrade Notice ==
+
+= 3.18 =
+* Much more detailed Google error messages throughout the plugin
 
 = 3.17 =
 * Fixes sharing of long posts containing multibyte characters

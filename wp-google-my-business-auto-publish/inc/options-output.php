@@ -601,6 +601,13 @@ function wp_google_my_business_auto_publish_dismiss_welcome_message_render() {
 
 
 
+//output a full width settings row containing an error or warning notice
+function wp_google_my_business_auto_publish_settings_error_row( $message, $type = 'error' ) {
+    echo '<tr class="google_business_settings_row" valign="top"><td scope="row" colspan="2">';
+    echo '<div class="notice notice-'.esc_attr( $type ).' inline"><p>'.esc_html( $message ).'</p></div>';
+    echo '</td></tr>';
+}
+
 //the following functions output the option html
 function wp_google_my_business_auto_publish_account_selection_render() { 
         
@@ -613,7 +620,14 @@ function wp_google_my_business_auto_publish_account_selection_render() {
         foreach($getAccounts as $account){
             $values[$account['name']] = $account['accountName'];
         }        
+
+        if ( empty( $values ) ) {
+            wp_google_my_business_auto_publish_settings_error_row( __( 'Google did not return any accounts for the connected Google user. Make sure you connected with a Google user that manages your Business Profile.', 'wp-google-my-business-auto-publish' ), 'warning' );
+        }
         
+    } else {
+        //show why accounts couldn't be loaded instead of an empty dropdown
+        wp_google_my_business_auto_publish_settings_error_row( sprintf( __( 'Your accounts could not be loaded from Google: %s', 'wp-google-my-business-auto-publish' ), wp_google_my_business_auto_publish_last_api_error_text() ) );
     }
 
     //$values = array('Business 1' => 'Business 1','Business 2' => 'Business 2','Business 3' => 'Business 3');
@@ -736,7 +750,10 @@ function wp_google_my_business_auto_publish_location_selection_render() {
             echo '</ul>';
             echo '</div></td></tr>';
                         
-        }    
+        } else {
+            //show why locations couldn't be loaded instead of an empty list
+            wp_google_my_business_auto_publish_settings_error_row( sprintf( __( 'Your locations could not be loaded from Google: %s', 'wp-google-my-business-auto-publish' ), wp_google_my_business_auto_publish_last_api_error_text() ) );
+        }
 
     }
     
@@ -754,17 +771,16 @@ function wp_google_my_business_auto_publish_hide_reviews_render() {
     
     $options = get_option('wp_google_my_business_auto_publish_settings');
     
-    $enabledLocations = $options['wp_google_my_business_auto_publish_location_selection'];
+    $enabledLocations = isset( $options['wp_google_my_business_auto_publish_location_selection'] ) ? $options['wp_google_my_business_auto_publish_location_selection'] : '';
 
-    $existingSetting = $options['wp_google_my_business_auto_publish_hide_reviews'];
-
-    if(isset($existingSetting)){
-        $settingToArray = explode(",",$existingSetting);     
+    if(isset($options['wp_google_my_business_auto_publish_hide_reviews'])){
+        $settingToArray = explode(",",$options['wp_google_my_business_auto_publish_hide_reviews']);     
     } else {
         $settingToArray = array();    
     }
 
-    $enabledLocationsAsArray = explode(",",$enabledLocations);          
+    //explode on an empty string returns array(''), so strip out empty values
+    $enabledLocationsAsArray = array_filter( array_map( 'trim', explode( ",", $enabledLocations ) ) );
 
     $locationData = wp_google_my_business_auto_publish_get_specific_location();
 
@@ -779,7 +795,7 @@ function wp_google_my_business_auto_publish_hide_reviews_render() {
             </div>';
 
     foreach($enabledLocationsAsArray as $location){
-        echo '<h3 style="margin-top:30px;">'.esc_html($locationData[$location]).'</h3>';
+        echo '<h3 style="margin-top:30px;">'.esc_html( isset( $locationData[$location] ) ? $locationData[$location] : $location ).'</h3>';
 
         $reviews = wp_google_my_business_auto_publish_get_reviews($location);
 
@@ -839,6 +855,8 @@ function wp_google_my_business_auto_publish_hide_reviews_render() {
 
             echo '</ul>';     
 
+        } elseif ( $reviews === 'ERROR' ) {
+            echo '<div class="notice notice-error inline"><p>'.esc_html( sprintf( __( 'Reviews could not be loaded from Google: %s', 'wp-google-my-business-auto-publish' ), wp_google_my_business_auto_publish_last_api_error_text() ) ).'</p></div>';
         }    
 
     }    

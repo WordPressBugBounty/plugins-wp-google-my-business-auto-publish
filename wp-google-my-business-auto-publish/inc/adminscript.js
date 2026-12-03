@@ -1,4 +1,26 @@
 jQuery(document).ready(function ($) {
+
+    //get a readable error message from an ajax response (json from wp_send_json_error or plain text)
+    function gmbErrorMessage(response, fallback){
+        if(response && typeof response === 'object' && response.data && response.data.message){
+            return response.data.message;
+        }
+        if(typeof response === 'string' && response !== '' && response !== '0' && response !== '-1'){
+            return response;
+        }
+        return fallback;
+    }
+
+    //insert an admin notice after an element, text is always inserted as text (never html) so google error messages can't inject markup
+    function gmbNotice(type, className, message, afterElement){
+        $('.' + className).remove();
+        var notice = $('<div class="notice inline"><p></p></div>').addClass('notice-' + type).addClass(className);
+        notice.find('p').text(message);
+        notice.insertAfter(afterElement);
+        return notice;
+    }
+
+    var gmbGenericError = 'There has been an error, please check your form input and make sure you are currently authenticated.';
     
     function readmoreActivation(){
 //         $('.post-content').readmore({
@@ -543,49 +565,37 @@ jQuery(document).ready(function ($) {
         
         jQuery.post(ajaxurl, data, function (response) {
             
-            console.log(response);  
-            
-            
             $('.post-send-loading-message').remove();
+            $('.post-send-error-message').remove();
             
-            if(response !== 'ERROR'){
+            if(response && response.success){
                 
-                var urlMessage = '';   
+                var notice = gmbNotice('success', 'post-send-success-message', 'The post has been sent to Google. ', '#post-now');
                 
-                var responseAsArray = response.split('||');
-                
-                
-                for (var i = 0; i < responseAsArray.length; i++) {
-                    
-                    var splitUrlAndName = responseAsArray[i].split('|'); 
-                    
-                    urlMessage += '<a target="_blank" href="'+splitUrlAndName[0]+'">View post ('+splitUrlAndName[1]+')</a> '
-                    
-                }
-                
-                
-                $('<div class="notice notice-success is-dismissible post-send-success-message"><p>The post has been sent to Google. '+urlMessage+'</p></div>').insertAfter('#post-now');
+                $.each(response.data.posts || [], function(i, post){
+                    $('<a target="_blank"></a>').attr('href', post.url).text('View post (' + post.name + ')').appendTo(notice.find('p'));
+                    notice.find('p').append(' ');
+                });
 
                 setTimeout(function() {
                     $('.post-send-success-message').slideUp();
                 }, 9000);
+
+                //some locations may have failed even though others succeeded
+                if(response.data.errors && response.data.errors.length){
+                    gmbNotice('error', 'post-send-error-message', 'Some locations failed: ' + response.data.errors.join(' | '), '#post-now');
+                }
                 
             } else {
                 
-                $('<div class="notice notice-error is-dismissible post-send-error-message"><p>There has been an error, please check your form input and make sure you are currently authenticated.</p></div>').insertAfter('#post-now');
-
-                setTimeout(function() {
-                    $('.post-send-error-message').slideUp();
-                }, 6000);    
+                //errors stay visible so the details can be read, they are replaced on the next attempt
+                gmbNotice('error', 'post-send-error-message', gmbErrorMessage(response, gmbGenericError), '#post-now');
                 
             }   
-            
-            
-            
 
-            
-            
-
+        }).fail(function(){
+            $('.post-send-loading-message').remove();
+            gmbNotice('error', 'post-send-error-message', gmbGenericError, '#post-now');
         });
 
         
@@ -649,14 +659,22 @@ jQuery(document).ready(function ($) {
 
 
             jQuery.post(ajaxurl, data, function (response) {
-                console.log(response);  
-                
-                if($('.edit-google-post-row').length){
-                    $('.edit-google-post-row').remove();    
-                }
-                
-                thisRow.parent().parent().slideUp();
 
+                //only remove the row if google actually deleted the post
+                if(response && response.success){
+
+                    if($('.edit-google-post-row').length){
+                        $('.edit-google-post-row').remove();    
+                    }
+                    
+                    thisRow.parent().parent().slideUp();
+
+                } else {
+                    alert('The post could not be deleted: ' + gmbErrorMessage(response, gmbGenericError));
+                }
+
+            }).fail(function(){
+                alert('The post could not be deleted: ' + gmbGenericError);
             });
             
             
@@ -863,34 +881,26 @@ jQuery(document).ready(function ($) {
 
             jQuery.post(ajaxurl, data, function (response) {
 
-                console.log(response);  
-
-
                 $('.post-send-loading-message').remove();
+                $('.post-send-error-message').remove();
 
-                if(response !== 'ERROR'){
+                if(response && response.success){
 
-                    $('<div class="notice notice-success is-dismissible post-send-success-message"><p>The post has been sent to Google. View it <a href="'+response+'" target="_blank">here</a>.</p></div>').insertAfter('#post-update');
-                        
-                    setTimeout(function() {
-                        $('.post-send-success-message').slideUp();
-                    }, 6000);
+                    gmbNotice('success', 'post-send-success-message', 'The post has been updated on Google.', '#post-update');
                     
                     //reload the page so we can display the updated info
                     location.reload();
-                    
 
                 } else {
 
-                    $('<div class="notice notice-error is-dismissible post-send-error-message"><p>There has been an error, please check your form input and make sure you are currently authenticated.</p></div>').insertAfter('#post-update');
-
-                    setTimeout(function() {
-                        $('.post-send-error-message').slideUp();
-                    }, 6000);    
+                    //errors stay visible so the details can be read, they are replaced on the next attempt
+                    gmbNotice('error', 'post-send-error-message', gmbErrorMessage(response, gmbGenericError), '#post-update');
 
                 }   
 
-
+            }).fail(function(){
+                $('.post-send-loading-message').remove();
+                gmbNotice('error', 'post-send-error-message', gmbGenericError, '#post-update');
             });
         }
         

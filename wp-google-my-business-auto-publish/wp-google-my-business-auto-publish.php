@@ -4,7 +4,7 @@
 *		Plugin Name: Auto Publish for Google My Business
 *		Plugin URI: https://www.northernbeacheswebsites.com.au
 *		Description: Publish your latest posts to Google My Business automatically. 
-*		Version: 3.17
+*		Version: 3.18
 *		Author: Martin Gibson
 *		Text Domain: auto-publish-for-google-my-business  
 *		Support: https://www.northernbeacheswebsites.com.au/contact
@@ -33,6 +33,172 @@ function wp_google_my_business_auto_publish_truncate( $string, $length ) {
 */
 function wp_google_my_business_auto_publish_json_encode( $data ) {
     return function_exists( 'wp_json_encode' ) ? wp_json_encode( $data ) : json_encode( $data );
+}
+
+/**
+* Build a plain text, admin facing message from a failed Google API (or OAuth) response.
+* Handles WP_Error transport failures, the standard Google error object (including validation
+* details), OAuth token errors and unknown response bodies. The result is plain text and must
+* still be escaped on output.
+*/
+function wp_google_my_business_auto_publish_format_api_error( $response ) {
+
+    //the request never reached google (dns, timeout, ssl etc.)
+    if ( is_wp_error( $response ) ) {
+        return sanitize_text_field( sprintf( __( 'Could not connect to Google: %s', 'wp-google-my-business-auto-publish' ), $response->get_error_message() ) );
+    }
+
+    $status = (int) wp_remote_retrieve_response_code( $response );
+    $decodedBody = json_decode( wp_remote_retrieve_body( $response ), true );
+
+    $messageParts = array();
+
+    if ( $status ) {
+        $messageParts[] = (string) $status;
+    }
+
+    if ( is_array( $decodedBody ) && isset( $decodedBody['error'] ) && is_array( $decodedBody['error'] ) ) {
+
+        //standard google api error object
+        $error = $decodedBody['error'];
+
+        if ( ! empty( $error['status'] ) && is_scalar( $error['status'] ) ) {
+            $messageParts[] = sanitize_text_field( $error['status'] );
+        }
+        if ( ! empty( $error['message'] ) && is_scalar( $error['message'] ) ) {
+            $messageParts[] = sanitize_text_field( $error['message'] );
+        }
+
+        //validation details, e.g. which field was rejected and why
+        if ( ! empty( $error['details'] ) && is_array( $error['details'] ) ) {
+
+            $detailMessages = array();
+
+            foreach ( $error['details'] as $detailGroup ) {
+
+                if ( ! is_array( $detailGroup ) ) {
+                    continue;
+                }
+
+                //google my business specific validation errors
+                if ( ! empty( $detailGroup['errorDetails'] ) && is_array( $detailGroup['errorDetails'] ) ) {
+                    foreach ( $detailGroup['errorDetails'] as $errorDetail ) {
+                        $detailMessages[] = wp_google_my_business_auto_publish_format_api_error_detail(
+                            $errorDetail,
+                            'message',
+                            isset( $errorDetail['additionalValue'] ) ? $errorDetail['additionalValue'] : ''
+                        );
+                    }
+                }
+
+                //generic google.rpc.BadRequest field violations
+                if ( ! empty( $detailGroup['fieldViolations'] ) && is_array( $detailGroup['fieldViolations'] ) ) {
+                    foreach ( $detailGroup['fieldViolations'] as $fieldViolation ) {
+                        $detailMessages[] = wp_google_my_business_auto_publish_format_api_error_detail( $fieldViolation, 'description', '' );
+                    }
+                }
+            }
+
+            $detailMessages = array_unique( array_filter( $detailMessages ) );
+
+            if ( ! empty( $detailMessages ) ) {
+                $messageParts[] = '- ' . implode( '; ', $detailMessages );
+            }
+        }
+
+    } elseif ( is_array( $decodedBody ) && isset( $decodedBody['error'] ) && is_scalar( $decodedBody['error'] ) ) {
+
+        //oauth token endpoint error e.g. {"error":"invalid_grant","error_description":"Token has been expired or revoked."}
+        $messageParts[] = sanitize_text_field( $decodedBody['error'] );
+
+        if ( ! empty( $decodedBody['error_description'] ) && is_scalar( $decodedBody['error_description'] ) ) {
+            $messageParts[] = sanitize_text_field( $decodedBody['error_description'] );
+        }
+
+    } else {
+
+        //unknown body (often an html error page) so fall back to the http reason phrase
+        $reasonPhrase = wp_remote_retrieve_response_message( $response );
+
+        if ( $reasonPhrase !== '' ) {
+            $messageParts[] = sanitize_text_field( $reasonPhrase );
+        }
+    }
+
+    //nothing useful beyond the status code (unexpected structure), so add a readable fallback
+    if ( count( $messageParts ) <= 1 ) {
+        $reasonPhrase = wp_remote_retrieve_response_message( $response );
+        $messageParts[] = $reasonPhrase !== '' ? sanitize_text_field( $reasonPhrase ) : __( 'Unknown error from Google', 'wp-google-my-business-auto-publish' );
+    }
+
+    $message = trim( implode( ' ', array_unique( $messageParts ) ) );
+
+    //authentication problems are fixed by reconnecting, so say so
+    if ( 401 === $status ) {
+        $message .= ' ' . __( '- please reconnect your Google account from the Connect tab.', 'wp-google-my-business-auto-publish' );
+    }
+
+    return $message;
+}
+
+/**
+* Format a single validation detail from a Google error response
+*/
+function wp_google_my_business_auto_publish_format_api_error_detail( $detail, $messageKey, $additionalValue ) {
+
+    if ( ! is_array( $detail ) ) {
+        return '';
+    }
+
+    $detailParts = array();
+
+    if ( ! empty( $detail['field'] ) && is_scalar( $detail['field'] ) ) {
+        $detailParts[] = sanitize_text_field( $detail['field'] ) . ':';
+    }
+    if ( ! empty( $detail[ $messageKey ] ) && is_scalar( $detail[ $messageKey ] ) ) {
+        $detailParts[] = sanitize_text_field( $detail[ $messageKey ] );
+    }
+    if ( is_scalar( $additionalValue ) && '' !== (string) $additionalValue ) {
+        $detailParts[] = '(' . sanitize_text_field( $additionalValue ) . ')';
+    }
+
+    return implode( ' ', $detailParts );
+}
+
+/**
+* Record an API error so it can be shown later in the same request and written to the PHP error log.
+* Call with no arguments to get the most recent error recorded during this request.
+*/
+function wp_google_my_business_auto_publish_api_error( $context = null, $message = null ) {
+
+    static $lastError = '';
+
+    if ( null === $context ) {
+        return $lastError;
+    }
+
+    $lastError = $message;
+
+    error_log( 'Auto Publish for Google My Business - ' . $context . ': ' . $message );
+
+    return $message;
+}
+
+/**
+* The most recent API error from this request, or a generic fallback if none was recorded
+*/
+function wp_google_my_business_auto_publish_last_api_error_text() {
+    $lastError = wp_google_my_business_auto_publish_api_error();
+    return $lastError !== '' ? $lastError : __( 'Unknown error, please try reconnecting your Google account from the Connect tab.', 'wp-google-my-business-auto-publish' );
+}
+
+/**
+* Message shown when there is no valid access token
+*/
+function wp_google_my_business_auto_publish_not_connected_message() {
+    $lastError = wp_google_my_business_auto_publish_api_error();
+    $message = __( 'Not connected to Google - please reconnect your Google account from the Connect tab.', 'wp-google-my-business-auto-publish' );
+    return $lastError !== '' ? $message . ' (' . $lastError . ')' : $message;
 }
 
 /**
@@ -414,10 +580,15 @@ function wp_google_my_business_auto_publish_tab_content($tabName) {
                                             echo '</tr>';    
     
                                         }
+                                    } else {
+                                        echo '<tr><td colspan="7">'.esc_html__( 'No posts found for this location.', 'wp-google-my-business-auto-publish' ).'</td></tr>';
                                     }
 
 
-                                }                         
+                                } else {
+                                    //show why the posts couldn't be loaded rather than an empty table
+                                    echo '<tr><td colspan="7" style="color: #d63638;">'.esc_html( wp_google_my_business_auto_publish_api_error( 'list posts', wp_google_my_business_auto_publish_format_api_error( $response ) ) ).'</td></tr>';
+                                }
 
 
                                 ?>                                            
@@ -798,10 +969,13 @@ function wp_google_my_business_auto_publish_build_meta_box($post) {
         <?php if(metadata_exists('post', $post->ID, '_sent_to_google')) {
         echo '<strong>Share History</strong></br>';
                 
-        foreach(array_reverse(get_post_meta($post->ID, '_sent_to_google', true )) as $share){
-                echo $share.'</br>';
+        foreach(array_reverse((array) get_post_meta($post->ID, '_sent_to_google', true )) as $share){
+                echo wp_google_my_business_auto_publish_kses_share_history($share).'</br>';
         }                    
         }
+
+        //show the last share error (e.g. from automatic publishing) so failures aren't silent
+        echo wp_google_my_business_auto_publish_render_share_error( $post->ID );
         ?>
         
         <a href="" style="margin-top: 10px;" data="<?php echo $post->ID; ?>" data-nonce="<?php echo wp_create_nonce( 'post_to_google_'.$post->ID ) ?>" class="button send-to-google custom-google-metabox-setting"><?php echo __( 'Share Now', 'wp-google-my-business-auto-publish' ); ?></a>
@@ -990,6 +1164,7 @@ function wp_google_my_business_auto_publish_get_access_token() {
             $currentRefreshToken = isset( $pluginSettings['refresh_token'] ) ? $pluginSettings['refresh_token'] : '';
 
             if ( empty( $currentRefreshToken ) ) {
+                wp_google_my_business_auto_publish_api_error( 'access token refresh', __( 'No refresh token is stored.', 'wp-google-my-business-auto-publish' ) );
                 return 'ERROR';
             }
 
@@ -1033,19 +1208,22 @@ function wp_google_my_business_auto_publish_get_access_token() {
 
                 } else {
                     
-                    //we can put some diagnostic info here if we wanted to
+                    //e.g. invalid_grant when the user has revoked access or the refresh token has expired
+                    wp_google_my_business_auto_publish_api_error( 'access token refresh', wp_google_my_business_auto_publish_format_api_error( $response ) );
                     return 'ERROR';
                     
                 }
             } else {
+                wp_google_my_business_auto_publish_api_error( 'access token refresh', wp_google_my_business_auto_publish_format_api_error( $response ) );
                 return 'ERROR';
-                //we can put some diagnostic info here if we wanted to
-                
             } 
 
         }
     
     }
+
+    //never authenticated
+    return 'ERROR';
     
 }
 /**
@@ -1232,7 +1410,7 @@ function wp_google_my_business_auto_publish_send_to_google_common($postID){
     $json = wp_google_my_business_auto_publish_json_encode($json);
 
     if ( false === $json ) {
-        return 'Invalid UTF-8 data in the Google Business Profile message.';
+        return wp_google_my_business_auto_publish_record_share_result( $postID, array( __( 'Invalid UTF-8 data in the Google Business Profile message.', 'wp-google-my-business-auto-publish' ) ) );
     }
     
     //get locations we need to share to
@@ -1252,86 +1430,132 @@ function wp_google_my_business_auto_publish_send_to_google_common($postID){
         return "no profile";
     }
 
+    //make sure we can authenticate before trying each location
+    $accessToken = wp_google_my_business_auto_publish_get_access_token();
+
+    if ( $accessToken === 'ERROR' ) {
+        return wp_google_my_business_auto_publish_record_share_result( $postID, array( wp_google_my_business_auto_publish_not_connected_message() ) );
+    }
+
     //used to get location name
     $locationData = wp_google_my_business_auto_publish_get_specific_location();
     
-    //create an array which will hold statuses
-    $returnStatuses = array();
+    //create an array which will hold any error messages, one per failed location
+    $errorMessages = array();
     
-    if(1 == 1){ //just used for debugging
-        //loop through locations
-        foreach($locationsToShareToAsArray as $location){
+    //loop through locations
+    foreach($locationsToShareToAsArray as $location){
 
-            $response = wp_remote_post( 'https://mybusiness.googleapis.com/v4/'.$location.'/localPosts', array(
-                'headers' => array(
-                    'Authorization' => 'Bearer '.wp_google_my_business_auto_publish_get_access_token(),
-                    'Content-Type' => 'application/json; charset=utf-8',
-                ),
-                'body' => $json,
-            ));    
+        $location = trim( $location );
 
-            $status = wp_remote_retrieve_response_code($response);
-
-            if ( ! is_wp_error( $response ) ) {
-
-                //only save to log if successful
-                if ( 200 == $status ) {
-
-                    //save the response to a new meta option 
-                    //get and decode the response    
-                    $decodedBody = json_decode(preg_replace('/("\w+"):(\d+(\.\d+)?)/', '\\1:"\\2"', $response['body']), true); 
-
-                    //get current date and time in the wordpress format and to the wordpress timezone    
-                    $dateTime = date(get_option('date_format').' '.get_option('time_format'),strtotime(get_option('gmt_offset').' hours'));    
-
-                    $sharedUrl = sanitize_text_field($decodedBody['searchUrl']);
-
-                    //get the current time and create a link that goes to the post    
-                    $googleResponse = '<a target="_blank" href="'.$sharedUrl.'">'.$dateTime.' ('.$locationData[$location].')</a>';   
-
-                    //update the post meta with time and URL        
-                    //if the post hasn't been shared before send an array with the data if it has been shared get the existing array and append the new item to the array
-                    if(metadata_exists('post',$postID,'_sent_to_google')){
-
-                        $existingShares = array();
-                        foreach(get_post_meta($postID, '_sent_to_google', true ) as $share){
-                            array_push($existingShares,$share); 
-                        }
-                        array_push($existingShares,$googleResponse);
-                        update_post_meta($postID, '_sent_to_google',$existingShares);
-
-                    } else {
-                        update_post_meta($postID, '_sent_to_google',array($googleResponse));     
-                    }   
-
-                    //add the post meta which prevents the post being shared again
-                    update_post_meta($postID, '_dont_share_post_google','yes');
-
-                    //push success to array
-                    array_push($returnStatuses,'success');
-
-                } else {
-                    $decodedBody = json_decode(preg_replace('/("\w+"):(\d+(\.\d+)?)/', '\\1:"\\2"', $response['body']), true); 
-                    array_push($returnStatuses,$status.' '.$decodedBody['error']['status'].' '.$decodedBody['error']['message']);
-                }
-            } else {
-                $error_message = wp_remote_retrieve_response_message( $response );
-                array_push($returnStatuses,$status.' '.$error_message);    
-            }
-            
-        } //end for each location
-    }
-
-    $returnMessage = 'success';
-
-    foreach($returnStatuses as $statusItem){
-        if($statusItem !== 'success'){
-            $returnMessage = $statusItem;
+        if ( $location === '' ) {
+            continue;
         }
+
+        $locationName = isset( $locationData[$location] ) ? $locationData[$location] : $location;
+
+        $response = wp_remote_post( 'https://mybusiness.googleapis.com/v4/'.$location.'/localPosts', array(
+            'headers' => array(
+                'Authorization' => 'Bearer '.$accessToken,
+                'Content-Type' => 'application/json; charset=utf-8',
+            ),
+            'body' => $json,
+        ));    
+
+        $status = wp_remote_retrieve_response_code($response);
+
+        //only save to log if successful
+        if ( ! is_wp_error( $response ) && 200 == $status ) {
+
+            //save the response to a new meta option 
+            //get and decode the response    
+            $decodedBody = json_decode(preg_replace('/("\w+"):(\d+(\.\d+)?)/', '\\1:"\\2"', $response['body']), true); 
+
+            //get current date and time in the wordpress format and to the wordpress timezone    
+            $dateTime = date(get_option('date_format').' '.get_option('time_format'),strtotime(get_option('gmt_offset').' hours'));    
+
+            $sharedUrl = isset( $decodedBody['searchUrl'] ) ? esc_url_raw( $decodedBody['searchUrl'] ) : '';
+
+            //get the current time and create a link that goes to the post    
+            $googleResponse = '<a target="_blank" href="'.esc_url($sharedUrl).'">'.esc_html($dateTime.' ('.$locationName.')').'</a>';   
+
+            //update the post meta with time and URL        
+            //if the post hasn't been shared before send an array with the data if it has been shared get the existing array and append the new item to the array
+            if(metadata_exists('post',$postID,'_sent_to_google')){
+
+                $existingShares = array();
+                foreach(get_post_meta($postID, '_sent_to_google', true ) as $share){
+                    array_push($existingShares,$share); 
+                }
+                array_push($existingShares,$googleResponse);
+                update_post_meta($postID, '_sent_to_google',$existingShares);
+
+            } else {
+                update_post_meta($postID, '_sent_to_google',array($googleResponse));     
+            }   
+
+            //add the post meta which prevents the post being shared again
+            update_post_meta($postID, '_dont_share_post_google','yes');
+
+        } else {
+            //keep every failure, prefixed with the location so multi location errors make sense
+            $errorMessages[] = $locationName . ': ' . wp_google_my_business_auto_publish_api_error( 'share post ' . $postID, wp_google_my_business_auto_publish_format_api_error( $response ) );
+        }
+
+    } //end for each location
+
+    return wp_google_my_business_auto_publish_record_share_result( $postID, $errorMessages );
+    
+}
+/**
+* 
+*
+*
+* Save (or clear) the last share error on a post so failures from automatic publishing aren't silent,
+* and return the value expected by callers: 'success' or the error message(s)
+*/
+function wp_google_my_business_auto_publish_record_share_result( $postID, $errorMessages ) {
+
+    if ( empty( $errorMessages ) ) {
+        delete_post_meta( $postID, '_google_share_error' );
+        return 'success';
     }
 
-    return $returnMessage;
-    
+    $message = implode( ' | ', $errorMessages );
+
+    update_post_meta( $postID, '_google_share_error', array(
+        'message' => $message,
+        'time'    => current_time( 'timestamp' ),
+    ));
+
+    return $message;
+}
+/**
+* 
+*
+*
+* Share history entries are stored as links, only allow the link markup through when outputting them
+*/
+function wp_google_my_business_auto_publish_kses_share_history( $share ) {
+    return wp_kses( (string) $share, array( 'a' => array( 'href' => array(), 'target' => array() ) ) );
+}
+/**
+* 
+*
+*
+* Output the last share error for a post (used on the post edit screen and posts list)
+*/
+function wp_google_my_business_auto_publish_render_share_error( $postID ) {
+
+    $shareError = get_post_meta( $postID, '_google_share_error', true );
+
+    if ( ! is_array( $shareError ) || empty( $shareError['message'] ) ) {
+        return '';
+    }
+
+    $when = ! empty( $shareError['time'] ) ? date_i18n( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $shareError['time'] ) : '';
+
+    return '<span class="google-share-error" style="color: #d63638; display: block;">' . esc_html( sprintf( __( 'Last share failed %1$s: %2$s', 'wp-google-my-business-auto-publish' ), $when, $shareError['message'] ) ) . '</span>';
 }
 /**
 * 
@@ -1508,12 +1732,15 @@ function wp_google_my_business_auto_publish_additional_posts_column_data( $colum
 
     case 'shared_on_google' :
     if(metadata_exists('post', $post->ID, '_sent_to_google')) {
-        foreach(array_reverse(get_post_meta($post->ID, '_sent_to_google', true )) as $share){
-            echo esc_html($share).'</br>';
+        foreach(array_reverse((array) get_post_meta($post->ID, '_sent_to_google', true )) as $share){
+            echo wp_google_my_business_auto_publish_kses_share_history($share).'</br>';
         }   
     } else {
         echo 'Not shared <a class="send-to-google" data-nonce="'. wp_create_nonce( 'post_to_google_'.$post->ID ).'" href="" data="'.esc_attr($post->ID).'">Share now</a>';    
     } 
+
+    //show the last share error (e.g. from automatic publishing) so failures aren't silent
+    echo wp_google_my_business_auto_publish_render_share_error( $post->ID );
       break;    
     }
 }
@@ -1634,50 +1861,72 @@ function wp_google_my_business_auto_publish_post_now_to_google() {
         $json = wp_google_my_business_auto_publish_json_encode($json);
 
         if ( false === $json ) {
-            //the post now javascript only understands 'ERROR' as a failure response
-            echo 'ERROR';
-            wp_die();
+            wp_send_json_error( array( 'message' => __( 'Invalid UTF-8 data in the Google Business Profile message.', 'wp-google-my-business-auto-publish' ) ) );
+        }
+
+        //make sure we can authenticate before trying each location
+        $accessToken = wp_google_my_business_auto_publish_get_access_token();
+
+        if ( $accessToken === 'ERROR' ) {
+            wp_send_json_error( array( 'message' => wp_google_my_business_auto_publish_not_connected_message() ) );
         }
         
-        $responseMessage = '';
-        
         $locationData = wp_google_my_business_auto_publish_get_specific_location();
-        
+
+        //successful posts (url and location name) and per location error messages
+        $sharedPosts = array();
+        $errorMessages = array();
         
         //loop through each account
         foreach($locationsArray as $location){
+
+            $location = trim( $location );
+
+            if ( $location === '' ) {
+                continue;
+            }
+
+            $locationName = isset( $locationData[$location] ) ? $locationData[$location] : $location;
             
             $response = wp_remote_post( 'https://mybusiness.googleapis.com/v4/'.$location.'/localPosts', array(
                 'headers' => array(
-                    'Authorization' => 'Bearer '.wp_google_my_business_auto_publish_get_access_token(),
+                    'Authorization' => 'Bearer '.$accessToken,
                     'Content-Type' => 'application/json; charset=utf-8',
                 ),
                 'body' => $json,
             ));    
 
-            //only save to log if successful
-            if ( 200 == wp_remote_retrieve_response_code($response) ) {
+            if ( ! is_wp_error( $response ) && 200 == wp_remote_retrieve_response_code($response) ) {
 
                 $decodedBody = json_decode(preg_replace('/("\w+"):(\d+(\.\d+)?)/', '\\1:"\\2"', $response['body']), true); 
 
-                $sharedUrl = sanitize_text_field($decodedBody['searchUrl']);
-                
-                if($responseMessage == ''){
-                    $responseMessage .= $sharedUrl.'|'.$locationData[$location];    
-                } else {
-                    $responseMessage .= '||'.$sharedUrl.'|'.$locationData[$location];    
-                }
+                $sharedPosts[] = array(
+                    'url'  => isset( $decodedBody['searchUrl'] ) ? esc_url_raw( $decodedBody['searchUrl'] ) : '',
+                    'name' => $locationName,
+                );
 
             } else {
-                $responseMessage .= 'ERROR';  
-                // $responseMessage .= wp_remote_retrieve_response_message( $response ).' '.wp_remote_retrieve_response_code($response);
-                
+                $errorMessages[] = $locationName . ': ' . wp_google_my_business_auto_publish_api_error( 'post now', wp_google_my_business_auto_publish_format_api_error( $response ) );
             }
         
         } //end for each
-        
-        echo esc_html($responseMessage);
-        wp_die();
+
+        if ( empty( $sharedPosts ) && empty( $errorMessages ) ) {
+            wp_send_json_error( array( 'message' => __( 'No location was selected.', 'wp-google-my-business-auto-publish' ) ) );
+        }
+
+        //report partial success as well, e.g. posted to one location but not another
+        $result = array(
+            'posts'  => $sharedPosts,
+            'errors' => $errorMessages,
+        );
+
+        if ( empty( $sharedPosts ) ) {
+            $result['message'] = implode( ' | ', $errorMessages );
+            wp_send_json_error( $result );
+        }
+
+        wp_send_json_success( $result );
 
     }
 }
@@ -1703,24 +1952,26 @@ function wp_google_my_business_auto_publish_delete_post() {
         $postID = isset( $_POST['postID'] ) ? sanitize_text_field( wp_unslash( $_POST['postID'] ) ) : '';
 
         if ( ! preg_match( '#^accounts/[A-Za-z0-9_-]+/locations/[A-Za-z0-9_-]+/localPosts/[A-Za-z0-9_-]+$#', $postID ) ) {
-            echo 'ERROR';
-            wp_die();
+            wp_send_json_error( array( 'message' => __( 'Invalid Google post ID.', 'wp-google-my-business-auto-publish' ) ) );
+        }
+
+        $accessToken = wp_google_my_business_auto_publish_get_access_token();
+
+        if ( $accessToken === 'ERROR' ) {
+            wp_send_json_error( array( 'message' => wp_google_my_business_auto_publish_not_connected_message() ) );
         }
 
         $response = wp_remote_request( 'https://mybusiness.googleapis.com/v4/'.$postID, array(
             'headers' => array(
-                'Authorization' => 'Bearer '.wp_google_my_business_auto_publish_get_access_token(),
+                'Authorization' => 'Bearer '.$accessToken,
             ),
             'method' => 'DELETE',
         ));
 
-        //only save to log if successful
-        if ( 200 == wp_remote_retrieve_response_code($response) ) {
-            echo 'SUCCESS';
-            wp_die();    
+        if ( ! is_wp_error( $response ) && 200 == wp_remote_retrieve_response_code($response) ) {
+            wp_send_json_success();
         } else {
-            echo 'ERROR';
-            wp_die();    
+            wp_send_json_error( array( 'message' => wp_google_my_business_auto_publish_api_error( 'delete post', wp_google_my_business_auto_publish_format_api_error( $response ) ) ) );
         }
     }
     
@@ -1804,7 +2055,7 @@ function wp_google_my_business_auto_publish_get_accounts() {
 
         } else {
 
-            error_log( 'Auto Publish for Google My Business - accounts request failed: ' . ( is_wp_error( $response ) ? $response->get_error_message() : wp_remote_retrieve_response_code( $response ) . ' ' . wp_remote_retrieve_body( $response ) ) );
+            wp_google_my_business_auto_publish_api_error( 'get accounts', wp_google_my_business_auto_publish_format_api_error( $response ) );
 
             return 'ERROR';
             
@@ -1852,13 +2103,19 @@ function wp_google_my_business_auto_publish_get_locations() {
 
                 $jsondata = json_decode($response['body'],true); 
 
-                $locations = $jsondata['locations'];
+                //google omits the locations key entirely when there are no locations
+                $locations = ( is_array( $jsondata ) && ! empty( $jsondata['locations'] ) ) ? $jsondata['locations'] : array();
 
-                set_transient($transientName,$locations,DAY_IN_SECONDS*7);
+                //don't cache an empty result for 7 days, otherwise newly added locations won't appear
+                if ( ! empty( $locations ) ) {
+                    set_transient($transientName,$locations,DAY_IN_SECONDS*7);
+                }
                 
                 return $locations;
 
             } else {
+
+                wp_google_my_business_auto_publish_api_error( 'get locations', wp_google_my_business_auto_publish_format_api_error( $response ) );
                 
                 return 'ERROR';
                 
@@ -2191,6 +2448,9 @@ function wp_google_my_business_auto_publish_update_google_post() {
         }
         
 
+        //only include the image in the update mask if the image passes the checks below
+        $imageUpdateMask = '';
+
         //check to see if there's a post thumbnail
         if( strlen($postImage) > 7 && strpos($postImage, 'http') !== false){
 
@@ -2266,31 +2526,28 @@ function wp_google_my_business_auto_publish_update_google_post() {
         $json = wp_google_my_business_auto_publish_json_encode($json);
 
         if ( false === $json ) {
-            echo 'ERROR';
-            wp_die();
+            wp_send_json_error( array( 'message' => __( 'Invalid UTF-8 data in the Google Business Profile message.', 'wp-google-my-business-auto-publish' ) ) );
         }
-        
-        //echo $json;
 
+        $accessToken = wp_google_my_business_auto_publish_get_access_token();
+
+        if ( $accessToken === 'ERROR' ) {
+            wp_send_json_error( array( 'message' => wp_google_my_business_auto_publish_not_connected_message() ) );
+        }
 
         $response = wp_remote_request( 'https://mybusiness.googleapis.com/v4/'.$postID.'?updateMask=languageCode,summary,callToAction.actionType,callToAction.url,event.title,event.schedule.startDate.year,event.schedule.startDate.month,event.schedule.startDate.day,event.schedule.startTime.hours,event.schedule.startTime.minutes'.$imageUpdateMask, array(
             'headers' => array(
-                'Authorization' => 'Bearer '.wp_google_my_business_auto_publish_get_access_token(),
+                'Authorization' => 'Bearer '.$accessToken,
                 'Content-Type' => 'application/json; charset=utf-8',
             ),
             'method' => 'PATCH',
             'body' => $json,
         ));
 
-
-        
-        //only save to log if successful
-        if ( 200 == wp_remote_retrieve_response_code($response) ) {
-            echo 'SUCCESS';
-            wp_die();    
+        if ( ! is_wp_error( $response ) && 200 == wp_remote_retrieve_response_code($response) ) {
+            wp_send_json_success();
         } else {
-            echo 'ERROR';
-            wp_die();    
+            wp_send_json_error( array( 'message' => wp_google_my_business_auto_publish_api_error( 'update post', wp_google_my_business_auto_publish_format_api_error( $response ) ) ) );
         }
     }
 
@@ -2427,7 +2684,7 @@ function wp_google_my_business_auto_publish_get_reviews($location) {
 
             $jsondata = json_decode($response['body'],true); 
 
-            if(array_key_exists('reviews',$jsondata)){
+            if(is_array($jsondata) && array_key_exists('reviews',$jsondata)){
                 $reviews = $jsondata['reviews'];
             } else {
                 $reviews = array();    
@@ -2438,6 +2695,9 @@ function wp_google_my_business_auto_publish_get_reviews($location) {
             return $reviews;
 
         } else {
+
+            //logged only, the reviews shortcode is public so the message isn't shown on the front end
+            wp_google_my_business_auto_publish_api_error( 'get reviews', wp_google_my_business_auto_publish_format_api_error( $response ) );
             
             return 'ERROR';
             
